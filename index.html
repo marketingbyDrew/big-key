@@ -109,10 +109,15 @@ const LEGENDS = { none: "Blank", letters: "Letters", heart: "Heart", star: "Star
 
 const S = { board: "one", sound: "cream", color: "smoke", clarity: "clear", shape: "square", legend: "auto", feel: "max", loud: false, tilt: false, best: {}, tab: "board", n: 0 };
 try { Object.assign(S, JSON.parse(localStorage.getItem("bigkey") || "{}")); } catch {}
-for (const [k, o] of Object.entries({ board: BOARDS, sound: SOUNDS, color: COLORS, clarity: CLARITY, shape: SHAPES, legend: LEGENDS, feel: FEELS })) if (!o[S[k]] && k !== "legend") S[k] = { feel: "max" }[k] || Object.keys(o)[0];
+const valid = () => { for (const [k, o] of Object.entries({ board: BOARDS, sound: SOUNDS, color: COLORS, clarity: CLARITY, shape: SHAPES, legend: LEGENDS, feel: FEELS })) if (!o[S[k]] && k !== "legend") S[k] = { feel: "max" }[k] || Object.keys(o)[0]; }; valid();
 // until a legend is picked: letters on the keyboard, a blank clear cap on the big keys
 const lg = () => LEGENDS[S.legend] ? S.legend : S.board === "mini" ? "letters" : "none";
-let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem("bigkey", JSON.stringify(S)); } catch {} }, 250); };
+/* saved at once on this device, then to a second place (see "keep") that outlives it */
+let saveT = 0, keepT = 0, keep = null; const from = { at: S.at || 0, n: S.n }, changed = new Set();
+const write = () => { clearTimeout(saveT); saveT = 0; try { localStorage.setItem("bigkey", JSON.stringify(S)); } catch {} };
+const save = now => { S.at = Date.now(); if (now) write(); else saveT ||= setTimeout(write, 300); clearTimeout(keepT); keepT = setTimeout(() => keep?.(), 1500); };
+const flush = () => { if (saveT) write(); if (S.at > from.at) { clearTimeout(keepT); keep?.(); } };
+addEventListener("pagehide", flush); document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 const dark = () => root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
 
 /* ---------- sound: each click is worked out sample by sample ---------- */
@@ -365,7 +370,7 @@ function clock() { if (!run?.at) return; const left = SPAN - (performance.now() 
 $("spam").addEventListener("click", () => { wake(); run ? stop() : arm(); }); $("again").addEventListener("click", arm); $("done").addEventListener("click", () => { rival = 0; $("result").hidden = true; });
 $("dare").addEventListener("click", async () => { const n = $("score").textContent, url = location.href.split("#")[0] + `#beat-${n}-${S.board}`, text = `I got ${n} clicks in 10 seconds. Beat it.`;
   try { if (navigator.share) await navigator.share({ text, url }); else { await navigator.clipboard.writeText(text + " " + url); $("dare").textContent = "Link copied"; } } catch {} });
-function dared() { const m = /^#beat-(\d{1,4})-(one|four|mini)$/.exec(location.hash); if (!m) return; rival = +m[1]; S.board = m[2]; history.replaceState(null, "", location.pathname); return true; }
+function dared() { const m = /^#beat-(\d{1,4})-(one|four|mini)$/.exec(location.hash); if (!m) return; rival = +m[1]; S.board = m[2]; changed.add("board"); history.replaceState(null, "", location.pathname); return true; }
 function down(k) { if (!k.on++) { play("d", k); try { navigator.vibrate?.({ off: 0, soft: 10, strong: 25, max: 45 }[S.feel]); } catch {}
   const kick = { off: 0, soft: .4, strong: 1, max: 1.8 }[S.feel]; tilt.vx += k.z / size.d * 2.6 * kick; tilt.vz -= k.x / size.w * 2.6 * kick; tilt.vy -= 1.1 * kick; U.uPulse.value.set(k.x, k.z, 0, .4 + kick * .35); touched = performance.now(); S.n++; if (run) { run.n++; if (!run.at) { run.at = performance.now(); clock(); } } showCount(); save(); if (!started) { started = true; if (!run) $("note").textContent = ""; } wakeLoop(); } }
 function up(k) { if (k.on && !--k.on) { play("u", k); wakeLoop(); } }
@@ -407,8 +412,8 @@ const PANELS = {
 $("tabs").innerHTML = Object.entries(TABS).map(([id, [n, d]]) => `<button role="tab" id="t-${id}"><svg width="24" height="24" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>${n}</button>`).join("");
 function panel() { $("opts").innerHTML = PANELS[S.tab](); for (const b of $("tabs").children) b.setAttribute("aria-selected", b.id === "t-" + S.tab);
   for (const row of $("opts").children) { const on = row.querySelector("[aria-pressed=true]"); if (on) row.scrollLeft = on.offsetLeft - row.offsetLeft - row.clientWidth / 2 + on.offsetWidth / 2; } }
-$("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { S.tab = b.id.slice(2); panel(); save(); } });
-$("opts").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; touched = performance.now(); const { k, v } = b.dataset; if (k === "loud" || k === "tilt") S[k] = !S[k]; else S[k] = v; save(); wake(); pad.className = S.feel === "off" ? "calm" : "";
+$("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { S.tab = b.id.slice(2); changed.add("tab"); panel(); save(true); } });
+$("opts").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; touched = performance.now(); const { k, v } = b.dataset; if (k === "loud" || k === "tilt") S[k] = !S[k]; else S[k] = v; changed.add(k); save(true); wake(); pad.className = S.feel === "off" ? "calm" : "";
   for (const x of $("opts").querySelectorAll("button")) x.setAttribute("aria-pressed", x.dataset.k === "loud" || x.dataset.k === "tilt" ? S[x.dataset.k] : (x.dataset.k === "legend" ? lg() : S[x.dataset.k]) === x.dataset.v);
   if (k === "board" && run) stop();
   if (k === "tilt") { S.tilt ? tiltOn() : tiltOff(); return; }
@@ -421,6 +426,16 @@ new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: [
 const dare = dared(); panel(); showCount(); build(); $("note").textContent = ""; if (dare) arm();
 if (SITE && S.tilt) { const D = window.DeviceOrientationEvent; if (D?.requestPermission) pad.addEventListener("click", tiltOn, { once: true }); else tiltOn(); }   // iPhones ask again after each launch
 if (SITE && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+/* the second place: your own private record in Claude, or on the web page a store that Safari and the Home Screen app may share */
+function adopt(o) { if (!o || !(o.at > from.at)) return; const shape = S.board + S.shape;   // newer than what this device had. What you changed since opening stays
+  for (const k of ["board", "sound", "color", "clarity", "shape", "legend", "feel", "loud", "tab"]) if (k in o && !changed.has(k)) S[k] = o[k];
+  S.n = (+o.n || 0) + S.n - from.n; for (const k in o.best || {}) S.best = { ...S.best, [k]: Math.max(+o.best[k] || 0, S.best[k] || 0) };
+  valid(); if (!PANELS[S.tab]) S.tab = "board"; pad.className = S.feel === "off" ? "calm" : ""; panel(); showCount(); if (S.board + S.shape !== shape) build(); else { legends(); paint(); } write(); wakeLoop(); }
+(async () => { try {
+  if (SITE) { if (!("caches" in window)) return; const box = await caches.open("bigkey-save"), url = "saved-settings.json"; if (!from.at) adopt(await (await box.match(url))?.json()); keep = () => box.put(url, new Response(JSON.stringify(S))).catch(() => {}); }
+  else { const [db, user] = await Promise.all([window.claude?.use("db"), window.claude?.use("user")]); if (!db || !user) return; const doc = db.doc(`data/users/${await user.id()}/settings`), got = await doc.get(); if (!got.exists && got.metadata?.fromCache) return; if (got.exists) adopt(got.data());
+    let busy = false, again = false; keep = async () => { if (busy) { again = true; return; } busy = true; try { await doc.set(JSON.parse(JSON.stringify(S))); } catch {} busy = false; if (again) { again = false; keep(); } }; }
+  if (S.at > from.at) keep(); } catch {} })();
 document.fonts?.load('800 80px "M PLUS Rounded 1c"').then(legends).catch(() => {});
 </script>
 </body>
